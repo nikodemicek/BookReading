@@ -1,0 +1,69 @@
+[tool.poetry]
+name = "bookscanner"
+version = "0.1.0"
+description = "Get list of books and their ratings from a bookshelf picture"
+authors = ["Nikodem Olsavsky <nikodem.olsavsky@gmail.com>"]
+readme = "README.md"
+license = "MIT"
+homepage = "http://judgebycover.xyz"
+repository = "https://github.com/yourusername/bookscanner"
+keywords = ["books", "ocr", "computer-vision", "book-scanner"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Natural Language :: English",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Environment :: Web Environment",
+    "Framework :: Flask",
+]
+packages = [{include = "app"}]
+
+[tool.poetry.dependencies]
+python = "^3.12"
+loguru = "^0.7.3"
+# Core ML/CV - YOLOv8 for book detection
+ultralytics = "^8.3.220"
+numpy = "^2.3.4"
+pillow = "^12.0.0"
+# AI/ML
+openai = "^2.6.0"
+# AWS SDK
+boto3 = "^1.40.57"
+# Web framework
+beautifulsoup4 = "^4.14.2"
+flask = "^3.1.2"
+gunicorn = "^23.0.0"
+werkzeug = "^3.1.3"
+# OCR
+paddleocr = "^3.3.0"
+paddlepaddle = "^3.2.0"  # CPU version
+
+
+[tool.poetry.group.dev.dependencies]
+pytest = "^8.0.0"
+pytest-cov = "^4.1.0"
+black = "^24.0.0"
+flake8 = "^7.0.0"
+mypy = "^1.8.0"
+isort = "^5.13.0"
+
+[tool.poetry.scripts]
+bookscanner = "app.main:main"
+
+[build-system]
+requires = ["poetry-core>=2.0.0"]
+build-backend = "poetry.core.masonry.api"
+
+# Testing with pytest
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = "test_*.py"
+python_classes = "Test*"
+python_functions = "test_*"
+addopts = "-v --cov=app --cov-report=term-missing"
+
+# Coverage settings
+[tool.coverage.run]
+source = ["app"]
+omit = ["*/tests/*", "*/__pycache__/*", "*/venv/*", "*/.venv/*"]

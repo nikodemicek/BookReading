@@ -1,9 +1,15 @@
 import requests
-import re 
+import re
 from bs4 import BeautifulSoup
-import openai
+from openai import OpenAI
 import json
 import os
+from pathlib import Path
+
+try:
+    from app.text_detector import normalize_ocr_text, light_clean_ocr_text
+except ImportError:  # pragma: no cover - fallback for script execution
+    from text_detector import normalize_ocr_text, light_clean_ocr_text
 
 
 def jsonify_python_list(py_list):
@@ -15,33 +21,77 @@ def jsonify_python_list(py_list):
 
 def listify_json_string(json_string):
     """
-    Returns a python list from a json string in a format of chatGPT response
+    Returns a python list from a json string in a format of chatGPT response.
+    Handles markdown fences and extra prose that sometimes appear in LLM output.
     """
-    return json.loads(json_string)
+    if json_string is None:
+        return []
+
+    text = str(json_string).strip()
+    if not text:
+        return []
+
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
+        text = re.sub(r"\s*```$", "", text)
+
+    start = text.find("[")
+    end = text.rfind("]")
+    if start != -1 and end != -1 and end > start:
+        text = text[start : end + 1]
+
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        match = re.search(r"\[[\s\S]*\]", text)
+        if match:
+            try:
+                return json.loads(match.group(0))
+            except json.JSONDecodeError:
+                pass
+        raise
 
 def get_books_info(list_of_books):
     """
-    Returns a list of books with their information
+    Returns a list of books with their information.
+    Uses a light OCR cleanup first, then an LLM-based title inference pass.
     """
 
-    print(list_of_books)
-    chatgpt_json_input = jsonify_python_list(list_of_books)
-    print(chatgpt_json_input)
-    # Get the response from chatGPT
+    clean_books = [light_clean_ocr_text(book) for book in list_of_books if book]
+    clean_books = [book for book in clean_books if book]
+
+    if not clean_books:
+        return []
+
+    chatgpt_json_input = jsonify_python_list(clean_books)
     chatgpt_response = refine_search_term(chatgpt_json_input)
-    print(chatgpt_response)
-    # Convert the response to a python list
     chatgpt_books_list = listify_json_string(chatgpt_response)
-    print(chatgpt_books_list)
 
     predicted_books = []
     for book in chatgpt_books_list:
-        try:
-            predicted_book = search_book(book)[0] 
-        except (IndexError, TypeError):
-            predicted_book =  {}
+        if not isinstance(book, dict):
+            continue
 
-        # Safely get title and authors, handling the case where they might not be set
+        candidate_title = book.get("title") or book.get("book_title") or "Book not found"
+        candidate_author = book.get("author") or book.get("authors") or ""
+        candidate_publisher = book.get("publisher") or ""
+
+        search_query = candidate_title
+        if candidate_author:
+            search_query = f"{candidate_title} {candidate_author}"
+        try:
+            search_results = search_book(search_query)
+            predicted_book = search_results[0] if search_results else {}
+        except (IndexError, TypeError):
+            predicted_book = {}
+
+        if not predicted_book:
+            predicted_book = {
+                "title": candidate_title,
+                "authors": [candidate_author] if candidate_author else [],
+                "publisher": candidate_publisher,
+            }
+
         book_title = predicted_book.get("title", "Book not found")
         book_authors = ", ".join(predicted_book.get("authors", []))
         full_title = f"{book_title} {book_authors}"
@@ -49,33 +99,61 @@ def get_books_info(list_of_books):
         if book_title != "Book not found":
             predicted_book["goodreads_avg_rating"], predicted_book["goodreads_rating_count"] = get_goodreads_rating_info(full_title)
             predicted_books.append(predicted_book)
-    
+
     return predicted_books
 
-openai.api_key = os.environ.get('OPEN_AI_KEY')
+
+def _load_local_env():
+    env_path = Path(__file__).resolve().parents[1] / ".env"
+    if not env_path.exists():
+        return
+
+    for line in env_path.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+
+        key, value = stripped.split("=", 1)
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        os.environ.setdefault(key, value)
+
+
+_load_local_env()
+
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY") or os.environ.get("OPEN_AI_KEY")
+GOOGLE_BOOKS_KEY = os.environ.get("GOOGLE_BOOKS_KEY") or os.environ.get("GOOGLE_API_KEY")
+client = OpenAI(api_key=OPENAI_API_KEY) if OPENAI_API_KEY else None
+
 
 def refine_search_term(query):
-    response = openai.ChatCompletion.create(
-      model="gpt-4-turbo-preview",
+    if client is None:
+        raise RuntimeError("Missing OpenAI API key. Set OPENAI_API_KEY or OPEN_AI_KEY in a local .env file.")
+
+    response = client.chat.completions.create(
+      model="gpt-4o-mini",
       messages=[
-          {"role": "system", "content": "You are a helpful assistant that helps identifying books."},
+                    {"role": "system", "content": "You identify books from OCR text on individual book spines. Ground each title in words visible in that same snippet. Correct obvious OCR errors and reconstruct a title only when the visible words strongly support it. Use author and publisher clues to disambiguate a title, but never use them alone to replace it with another book by the same author, a related/series title, or a more famous book. Keep title, author, and publisher evidence in their separate fields. If the title is incomplete or ambiguous, return the closest text-supported title with lower confidence; do not invent missing words or choose an unrelated title."},
           {"role": "user", "content": f"""
-            Given the input json: '{query}', which is a list of scanned book titles. 
-            Please guess what author and book title does the each element in the input text represent. 
-            The elements are texts identified from an image of a book spine using OCR, therefore it is likely to contain errors. 
-            Don't worry about that, just try to identify the book as best as you can. The query may contain some extra text, 
-            like publisher name, reviews or subtitles, please ignore those and focus solely on the author and the title.
-            Let your response be only and only the json string in the same format as the input json string inside [], but with corrected author and title.
-            Do not even put the json spec for the response. ```json\n my_output_string \n``` is a wrong response, I only want [my_output_string] 
-            where my_output_string is the corrected json string including both authors and book titles.
-            """}]
+                        Given this JSON list of OCR snippets, return exactly one result per snippet in the same order:
+                        {query}
+
+                        Each item is from one book spine and may contain OCR errors, broken words, or mixed title, author, and publisher text.
+                        Prefer the title words actually present. Do not treat a publisher/imprint as part of the title or mistake an author's other book for the visible title.
+                        When evidence is insufficient, make the smallest plausible correction and explain the uncertainty in notes.
+            Return only valid JSON in this exact shape:
+            [
+              {{"title": "Book Title", "author": "Author Name", "publisher": "Publisher Name", "confidence": 0.85, "notes": "Brief reason"}},
+              {{"title": "Another Book", "author": "Author Name", "publisher": "Publisher Name", "confidence": 0.7, "notes": "Brief reason"}}
+            ]
+            """}
+      ]
     )
 
-    # Extracting the response text
     return response.choices[0].message.content
 
 # Your API Key
-GOOGLE_API_KEY = os.environ.get('GOOGLE_BOOKS_KEY')
+GOOGLE_API_KEY = GOOGLE_BOOKS_KEY
 
 def search_book(search_string):
     """
