@@ -68,3 +68,11 @@ _darcs
 /models
 /snippet
 /app/key.py
+
+# Local model weights
+*.pt
+
+# Local benchmark reports and test artifacts
+/benchmark-results/
+/.coverage
+/scripts/

@@ -100,7 +100,7 @@ def preprocess_roi(roi):
     return enhanced
 
 
-def read_book_text(image, book_box):
+def preprocess_book_roi(image, book_box):
     x1, y1, x2, y2 = map(int, book_box)
     margin_x = max(8, int((x2 - x1) * 0.08))
     margin_y = max(12, int((y2 - y1) * 0.12))
@@ -111,7 +111,11 @@ def read_book_text(image, book_box):
     y2 = min(image.shape[0], y2 + margin_y)
     roi = image[y1:y2, x1:x2]
 
-    roi = preprocess_roi(roi)
+    return preprocess_roi(roi)
+
+
+def read_book_text(image, book_box):
+    roi = preprocess_book_roi(image, book_box)
 
     # Run OCR
     result = ocr.predict(roi)

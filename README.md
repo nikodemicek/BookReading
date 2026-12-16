@@ -17,14 +17,15 @@ Use the project specs as the source of truth for new work.
 - Start here: [specs/README.md](specs/README.md)
 - Feature template: [specs/templates/feature-spec-template.md](specs/templates/feature-spec-template.md)
 - Bugfix template: [specs/templates/bugfix-spec-template.md](specs/templates/bugfix-spec-template.md)
+- Plan template: [specs/templates/plan-template.md](specs/templates/plan-template.md)
+- Tasks template: [specs/templates/tasks-template.md](specs/templates/tasks-template.md)
+- Coding-agent guidance: [AGENTS.md](AGENTS.md)
 
-## Typical workflow
-
-1. Draft a spec before implementation.
-2. Define user need, requirements, and acceptance criteria.
-3. Break the work into tasks linked to the affected modules.
-4. Implement the feature or fix.
-5. Validate against the spec and test the user-visible behavior.
+For a feature, capture the user outcome and testable scenarios before coding.
+Keep the approach and a short task checklist in the spec; split them into
+separate plan/tasks files only when useful. For a small bug fix, a concise
+reproduction and regression test may be enough. Close specs with verification
+results.
 
 ## Key modules
 

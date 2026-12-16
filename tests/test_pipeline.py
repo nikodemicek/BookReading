@@ -9,7 +9,7 @@ if ROOT not in sys.path:
 
 from app.pipeline import ShelfProcessingPipeline, ProcessingResult, BookMatcher
 from app.object_detector import refine_book_box, resolve_overlapping_book_boxes
-from app.text_detector import normalize_ocr_text, enhance_roi_contrast, light_clean_ocr_text
+from app.text_detector import normalize_ocr_text, enhance_roi_contrast, light_clean_ocr_text, preprocess_book_roi
 from app.book_search import listify_json_string
 
 
@@ -199,6 +199,14 @@ def test_enhance_roi_contrast_increases_local_detail_for_ocr():
     assert enhanced.ndim == 2
     assert enhanced.shape[:2] == roi.shape[:2]
     assert enhanced.max() > 180
+
+
+def test_preprocess_book_roi_applies_the_same_crop_padding_for_benchmarking():
+    image = np.zeros((100, 100, 3), dtype=np.uint8)
+
+    roi = preprocess_book_roi(image, [20, 20, 60, 80])
+
+    assert roi.shape == (108, 76, 3)
 
 
 def test_light_clean_ocr_text_keeps_useful_book_metadata():

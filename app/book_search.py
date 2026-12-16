@@ -51,6 +51,25 @@ def listify_json_string(json_string):
                 pass
         raise
 
+
+def _find_title_match(search_results, candidate_title):
+    candidate_tokens = {
+        token
+        for token in re.findall(r"[a-z0-9]+", str(candidate_title).casefold())
+        if token not in {"a", "an", "the"}
+    }
+    if not candidate_tokens:
+        return {}
+
+    for result in search_results or []:
+        if not isinstance(result, dict):
+            continue
+        result_tokens = set(re.findall(r"[a-z0-9]+", str(result.get("title", "")).casefold()))
+        if candidate_tokens.issubset(result_tokens):
+            return result
+    return {}
+
+
 def get_books_info(list_of_books):
     """
     Returns a list of books with their information.
@@ -81,7 +100,7 @@ def get_books_info(list_of_books):
             search_query = f"{candidate_title} {candidate_author}"
         try:
             search_results = search_book(search_query)
-            predicted_book = search_results[0] if search_results else {}
+            predicted_book = _find_title_match(search_results, candidate_title)
         except (IndexError, TypeError):
             predicted_book = {}
 
