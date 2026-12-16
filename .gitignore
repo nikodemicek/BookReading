@@ -2,6 +2,7 @@
 output
 instant_test_output
 inference_test_output
+test-results/
 
 
 *.png
@@ -67,3 +68,11 @@ _darcs
 /models
 /snippet
 /app/key.py
+
+# Local model weights
+*.pt
+
+# Local benchmark reports and test artifacts
+/benchmark-results/
+/.coverage
+/scripts/

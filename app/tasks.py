@@ -1,20 +1,44 @@
 import logging
 
-from image_processor import process_image_in_memory
-from object_detector import detect_objects
-from text_detector import detect_text_on_objects
-from book_search import get_books_info, display_book_info
+try:
+    from app.pipeline import (
+        BookDetector,
+        BookMatcher,
+        ImageLoader,
+        OCRService,
+        ShelfProcessingPipeline,
+    )
+except ImportError:  # pragma: no cover - fallback for script execution
+    from pipeline import (
+        BookDetector,
+        BookMatcher,
+        ImageLoader,
+        OCRService,
+        ShelfProcessingPipeline,
+    )
 
 
 def process_image_task(file_key, bucket_name):
+    logging.info("Starting shelf processing pipeline")
 
-    processed_image = process_image_in_memory(file_key, bucket_name)
-    logging.info(f'Image processed')
-    detected_objects = detect_objects(processed_image, 73)
-    logging.info(f'Objects detected')
-    detected_texts = detect_text_on_objects(processed_image, detected_objects)
-    logging.info(f'Texts detected')
-    book_results = get_books_info(detected_texts)
-    logging.info(f'Books info retrieved')
-    final_results = display_book_info(book_results, 'goodreads_avg_rating', descending=True)
-    return final_results
+    pipeline = ShelfProcessingPipeline(
+        image_loader=ImageLoader(),
+        detector=BookDetector(),
+        ocr_service=OCRService(),
+        matcher=BookMatcher(),
+    )
+
+    result = pipeline.process(file_key, bucket_name)
+    logging.info(f"Pipeline status: {result.status}")
+
+    if result.matched_books:
+        return result.matched_books
+    if result.ocr_results:
+        return [item.get("text", "") for item in result.ocr_results]
+    return {
+        "status": result.status,
+        "detected_regions": result.detected_regions,
+        "ocr_results": result.ocr_results,
+        "matched_books": result.matched_books,
+        "errors": result.errors,
+    }
