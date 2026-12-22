@@ -29,7 +29,6 @@ pillow = "^12.0.0"
 # AI/ML
 openai = "^2.6.0"
 # AWS SDK
-boto3 = "^1.40.57"
 # Web framework
 beautifulsoup4 = "^4.14.2"
 flask = "^3.1.2"
@@ -38,7 +37,16 @@ werkzeug = "^3.1.3"
 # OCR
 paddleocr = "^3.3.0"
 paddlepaddle = "^3.2.0"  # CPU version
+rq = "<2.0"  # worker imports rq.Connection, removed in RQ 2
+redis = "<6"
+torch = { version = "2.7.1", source = "pytorch-cpu" }
+torchvision = { version = "0.22.1", source = "pytorch-cpu" }
+google-cloud-storage = "^3.18.1"
 
+[[tool.poetry.source]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+priority = "explicit"
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^8.0.0"

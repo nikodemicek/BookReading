@@ -25,6 +25,7 @@ dist/
 wheels/
 .env
 .venv
+/secrets/
 .eggs
 lib/
 lib64/

@@ -1,0 +1,17 @@
+.git
+.venv
+**/__pycache__
+**/*.py[cod]
+.env
+.env.*
+secrets
+.pytest_cache
+.coverage
+benchmark-results
+test-results
+tests
+specs
+scripts
+*.pt
+*.ipynb
+Image*.jpg

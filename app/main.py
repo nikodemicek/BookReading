@@ -1,40 +1,27 @@
 from flask import  Flask, request, render_template, flash, redirect, jsonify
-from flask_rq2 import RQ
 from rq.job import Job
 from rq import Queue
 from werkzeug.utils import secure_filename
 
 import os
-import boto3
 import logging
 
-from utils.config import allowed_file
-from worker import conn
-from tasks import process_image_task
+from app.utils.config import allowed_file
+from app.worker import conn
+from app.tasks import process_image_task
+from app.storage import upload_image
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
 
 
 app = Flask(__name__)
-rq = RQ(app)
-
-redis_url = os.environ.get('REDIS_URL')
 
 app.secret_key =  os.environ.get('FLASK_SECRET_KEY')
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 app.config['UPLOAD_FOLDER'] = os.path.join(BASE_DIR, 'uploads')
 app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024  # 16 MB limit
-# RQ Configuration
-app.config['RQ_REDIS_URL'] = redis_url
 
-# AWS S3 Setup
-s3 = boto3.client('s3', aws_access_key_id=os.environ.get("AWS_ACCESS_KEY_ID"), aws_secret_access_key=os.environ.get("AWS_SECRET_ACCESS_KEY"))
 BUCKET_NAME = os.environ.get("BUCKET_NAME")
-
-from datetime import datetime, timedelta
-
-# Calculate an expiration date, for example, 7 days from now
-expires_date = datetime.now() + timedelta(days=1)
 
 q = Queue(connection=conn)
 
@@ -55,14 +42,11 @@ def index():
 
             filename = secure_filename(file.filename)
 
-            # Save file to S3 with an expiration date
-            s3.upload_fileobj(
+            upload_image(
                 file,
                 BUCKET_NAME,
                 filename,
-                ExtraArgs={
-                    'Expires': expires_date
-                }
+                content_type=file.mimetype,
             )
 
             logging.info(f'Processing file {filename} from {BUCKET_NAME}')

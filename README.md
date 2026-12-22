@@ -1,14 +1,50 @@
 # BookReading
 
-BookReading is a Flask-based image-processing app that uploads files to S3, processes them through a Redis/RQ task queue, and extracts book-related text and metadata from shelf images.
+BookReading is a Flask-based image-processing app that uploads files to Google Cloud Storage, processes them through a Redis/RQ task queue, and extracts book-related text and metadata from shelf images.
 
 ## Project overview
 
 - Flask web app for uploading images and polling job status
 - Background image processing using Redis Queue
-- S3-backed storage for uploads
+- Google Cloud Storage for uploads
 - OCR and object detection pipeline for identifying books on shelves
 - Book metadata lookup and result ranking
+
+## Run locally with Compose
+
+Start Docker Desktop with Linux containers enabled, or start a Podman machine
+with a Compose provider available. Create a Google Cloud service account with
+the **Storage Object User** role on your bucket. Download its JSON key to
+`secrets/gcp-service-account.json` (create `secrets/` if needed). Keep this
+file private; the `secrets/` directory is excluded from Git and the container
+build context.
+
+Create a local `.env` file containing the app's configuration:
+
+- `FLASK_SECRET_KEY`
+- `BUCKET_NAME` (for example, `book-scanner-bucket`)
+- `OPENAI_API_KEY` (or `OPEN_AI_KEY`)
+- `GOOGLE_BOOKS_KEY` (or `GOOGLE_API_KEY`)
+
+Compose starts Redis locally and sets `REDIS_URL` for the web and worker
+containers automatically. It mounts the service-account key read-only and sets
+`GOOGLE_APPLICATION_CREDENTIALS` inside both containers. The bucket does not
+need to be public. Set `BUCKET_NAME=book-scanner-bucket` in `.env`. From the
+repository root, build and start the app:
+
+```powershell
+podman compose up --build
+# Or, with Docker:
+docker compose up --build
+```
+
+The container uses CPU-only PyTorch; it does not require NVIDIA drivers or
+include CUDA runtime packages.
+
+Open [http://localhost:5000](http://localhost:5000). Stop the services with
+`Ctrl+C`. The first image-processing job may take longer while the YOLO model
+is downloaded and initialized. The first container startup may also take
+longer while PaddleOCR downloads and initializes its model.
 
 ## Spec-driven development
 

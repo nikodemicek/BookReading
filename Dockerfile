@@ -1,37 +1,34 @@
-# Use an official Python runtime as a parent image
-FROM python:3.12-slim-bookworm
+FROM python:3.12-slim-bookworm AS base
 
-# Set the working directory in the container
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
 WORKDIR /usr/src/app
 
-# Install system dependencies for Detectron2 and Tesseract
-RUN apt-get update && apt-get install -y \
-    libgl1-mesa-glx \
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgl1 \
     libglib2.0-0 \
-    git \
-    tesseract-ocr \
-    tesseract-ocr-eng \
-    libtesseract-dev \
-    build-essential \
+    libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
-# Install any needed packages specified in requirements.txt
-RUN pip install --upgrade pip
-RUN pip install torch==2.1.0+cpu torchvision==0.16.0+cpu -f https://download.pytorch.org/whl/torch_stable.html
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt 
+FROM base AS builder
 
-# Copy your application files to the container
-COPY ./app .
+ENV POETRY_VIRTUALENVS_IN_PROJECT=true \
+    POETRY_NO_INTERACTION=1
 
-# download the Detectron2 model weights
-RUN python object_detector.py
+RUN pip install --no-cache-dir "poetry==2.2.1"
 
-# Make port 80 available to the world outside this container
+COPY pyproject.toml poetry.lock ./
+RUN poetry install --only main --no-root --no-ansi
+
+FROM base AS runtime
+
+ENV VIRTUAL_ENV=/usr/src/app/.venv \
+    PATH="/usr/src/app/.venv/bin:$PATH"
+
+COPY --from=builder /usr/src/app/.venv /usr/src/app/.venv
+COPY app/ ./app/
+
 EXPOSE 80
 
-# Define environment variable
-ENV NAME dockerenv
-
-# Run app.py when the container launches
-CMD ["python", "main.py"]
+CMD ["python", "-m", "app.main"]

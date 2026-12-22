@@ -1,23 +1,12 @@
 import numpy as np
-import os
 import cv2
-import boto3
-import logging
+from app.storage import download_image
 
 def process_image_in_memory(file_key, bucket_name):
     """
-    Fetch an image from S3 and process it in memory.
+    Fetch an image from Google Cloud Storage and process it in memory.
     """
-    AWS_ACCESS_KEY_ID = os.environ.get("AWS_ACCESS_KEY_ID")
-    AWS_SECRET_ACCESS_KEY = os.environ.get("AWS_SECRET_ACCESS_KEY")
-    #BUCKET_NAME = os.environ.get("BUCKET_NAME")
-
-    # Initialize S3 client
-    s3 = boto3.client('s3', aws_access_key_id=AWS_ACCESS_KEY_ID, aws_secret_access_key=AWS_SECRET_ACCESS_KEY)
-    
-    # Fetch the image from S3
-    response = s3.get_object(Bucket=bucket_name, Key=file_key)
-    image_content = response['Body'].read()
+    image_content = download_image(bucket_name, file_key)
 
     # Convert the image data to a numpy array
     image_array = np.asarray(bytearray(image_content), dtype=np.uint8)

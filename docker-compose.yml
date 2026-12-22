@@ -1,35 +1,41 @@
-version: '3'
 services:
   app:
     build: .
+    image: bookreading:local
+    pull_policy: build
     ports:
-      - "80:80"
+      - "5000:80"
     env_file:
       - .env
-    depends_on:
-      - redis
     environment:
-      - RQ_REDIS_URL=${REDIS_URL}
-    stop_signal: SIGINT 
-    networks:
-      - mynetwork
-  worker:
-    build: .
+      PORT: 80
+      REDIS_URL: redis://redis:6379/0
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/gcp-service-account.json
     volumes:
-      - .:/app
-    command: python worker.py
+      - ./secrets/gcp-service-account.json:/run/secrets/gcp-service-account.json:ro
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  worker:
+    image: bookreading:local
+    command: ["python", "-m", "app.worker"]
     env_file:
       - .env
-    depends_on:
-      - redis
     environment:
-      - RQ_REDIS_URL=${REDIS_URL}
-    networks:
-      - mynetwork
-  redis:
-    image: "redis:latest"
-    networks:
-      - mynetwork
+      REDIS_URL: redis://redis:6379/0
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/gcp-service-account.json
+    volumes:
+      - ./secrets/gcp-service-account.json:/run/secrets/gcp-service-account.json:ro
+    depends_on:
+      redis:
+        condition: service_healthy
 
-networks:
-  mynetwork:
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
