@@ -1,48 +1,27 @@
-import re
-from loguru import logger
+from functools import lru_cache
+
 import cv2
+from loguru import logger
 from paddleocr import PaddleOCR
 
-
-def normalize_ocr_text(raw_text):
-    """Clean OCR output by removing common shelf metadata and noise."""
-    if raw_text is None:
-        return ""
-
-    text = str(raw_text).replace("\n", " ")
-    text = re.sub(r"\s*\|\s*", " ", text)
-    text = re.sub(r"\s*(?:ISBN|COPYRIGHT|REVIEW|REVIEWS|EDITION|AUTHOR)\b.*$", "", text, flags=re.IGNORECASE)
-    text = re.sub(r"\s+", " ", text)
-    text = text.strip(" -:;.,()[]{}\"")
-    return text
+try:
+    from app.text_utils import light_clean_ocr_text, normalize_ocr_text
+except ImportError:  # pragma: no cover - fallback for script execution
+    from text_utils import light_clean_ocr_text, normalize_ocr_text
 
 
-def light_clean_ocr_text(raw_text):
-    """Keep useful title and imprint cues while removing the most obvious OCR junk."""
-    if raw_text is None:
-        return ""
-
-    text = str(raw_text)
-    text = text.replace("\n", " ")
-    text = re.sub(r"\s*\|\s*", " ", text)
-    text = re.sub(r"\s*(?:ISBN|COPYRIGHT|REVIEW|REVIEWS|EDITION)\b.*$", "", text, flags=re.IGNORECASE)
-    text = re.sub(r"\s+", " ", text)
-    text = re.sub(r"\s*[-–—]\s*", " ", text)
-    text = re.sub(r"\s*\*\s*", " ", text)
-    text = re.sub(r"\s{2,}", " ", text)
-    text = text.strip(" -:;.,()[]{}\"'")
-    return text
-
-
-# Initialize PaddleOCR instance
-ocr = PaddleOCR(
-    # use_angle_cls=False,  # Disable if books are mostly upright
-    lang='en',
-    # Disable all extra processing
-    use_doc_orientation_classify=False,
-    use_doc_unwarping=False,
-    use_textline_orientation=False,
+@lru_cache(maxsize=1)
+def get_ocr():
+    return PaddleOCR(
+        lang='en',
+        use_doc_orientation_classify=False,
+        use_doc_unwarping=False,
+        use_textline_orientation=False,
     )
+
+
+def warmup_ocr():
+    get_ocr()
 
 
 def enhance_roi_contrast(roi):
@@ -118,7 +97,7 @@ def read_book_text(image, book_box):
     roi = preprocess_book_roi(image, book_box)
 
     # Run OCR
-    result = ocr.predict(roi)
+    result = get_ocr().predict(roi)
     if result and result[0]:
         text = ' '.join(result[0]["rec_texts"])
         text = normalize_ocr_text(text)
@@ -127,6 +106,30 @@ def read_book_text(image, book_box):
     else:
         logger.debug("No text detected by OCR.")
         return ""
+
+
+def extract_book_texts(image, book_boxes):
+    book_boxes = list(book_boxes)
+    if not book_boxes:
+        return []
+
+    rois = [preprocess_book_roi(image, book_box) for book_box in book_boxes]
+    results = get_ocr().predict(rois)
+    if len(results) != len(rois):
+        raise ValueError(
+            f"OCR returned {len(results)} results for {len(rois)} regions"
+        )
+
+    extracted = []
+    for result in results:
+        text = ' '.join(result.get("rec_texts", [])) if result else ""
+        normalized_text = normalize_ocr_text(text)
+        if normalized_text:
+            logger.debug("OCR extracted: {}", normalized_text)
+        else:
+            logger.debug("No text detected by OCR.")
+        extracted.append(normalized_text)
+    return extracted
 
 
 def detect_text_on_objects(processed_image, detected_objects):

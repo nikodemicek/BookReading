@@ -1,4 +1,5 @@
 import os
+from functools import lru_cache
 
 import cv2
 import numpy as np
@@ -6,16 +7,28 @@ from ultralytics import YOLO
 
 
 def _resolve_model_name(model_name=None):
-    model_name = (model_name or os.environ.get('YOLO_MODEL', '11m')).strip().lower()
-    if model_name.startswith('yolo'):
-        return model_name
-    if model_name.endswith('.pt'):
-        return model_name[:-3]
-    return f'yolo{model_name}'
+    configured_model = (model_name or os.environ.get('YOLO_MODEL', '11m')).strip()
+    if os.path.isabs(configured_model) or os.path.dirname(configured_model):
+        return configured_model
+
+    normalized_name = configured_model.lower()
+    if normalized_name.endswith('.pt'):
+        normalized_name = normalized_name[:-3]
+    if not normalized_name.startswith('yolo'):
+        normalized_name = f'yolo{normalized_name}'
+
+    model_path = f'{normalized_name}.pt'
+    model_dir = os.environ.get('YOLO_MODEL_DIR')
+    return os.path.join(model_dir, model_path) if model_dir else model_path
 
 
-# Initialize model with newer YOLO generation by default
-model = YOLO(f'{_resolve_model_name()} .pt'.replace(' .pt', '.pt'))
+@lru_cache(maxsize=1)
+def get_model():
+    return YOLO(_resolve_model_name())
+
+
+def warmup_model():
+    get_model()
 
 
 def refine_book_box(image, box):
@@ -180,7 +193,7 @@ def detect_objects(image, object_class='book', confidence_threshold=0.5):
         The bounding boxes of the detected objects in format [x1, y1, x2, y2]
     """
     # Make prediction
-    results = model(image, conf=confidence_threshold, verbose=False)
+    results = get_model()(image, conf=confidence_threshold, verbose=False)
     
     # Get the first result (single image)
     result = results[0]
@@ -235,7 +248,7 @@ def detect_objects_with_details(image, object_class='book', confidence_threshold
     detections : list of dict
         List of detections with boxes, confidence scores, and class info
     """
-    results = model(image, conf=confidence_threshold, verbose=False)
+    results = get_model()(image, conf=confidence_threshold, verbose=False)
     result = results[0]
     
     # Convert class name to ID if needed

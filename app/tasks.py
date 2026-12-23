@@ -1,10 +1,12 @@
 import logging
+from rq import get_current_job
 
 try:
     from app.pipeline import (
         BookDetector,
         BookMatcher,
         ImageLoader,
+        MetadataEnricher,
         OCRService,
         ShelfProcessingPipeline,
     )
@@ -13,6 +15,7 @@ except ImportError:  # pragma: no cover - fallback for script execution
         BookDetector,
         BookMatcher,
         ImageLoader,
+        MetadataEnricher,
         OCRService,
         ShelfProcessingPipeline,
     )
@@ -20,25 +23,37 @@ except ImportError:  # pragma: no cover - fallback for script execution
 
 def process_image_task(file_key, bucket_name):
     logging.info("Starting shelf processing pipeline")
+    job = get_current_job()
+    job_id = job.id if job else None
+
+    def save_progress(snapshot):
+        if job is not None:
+            progress = (
+                "job_id",
+                "status",
+                "stage_history",
+                "stage_statuses",
+                "stage_timings",
+                "errors",
+            )
+            job.meta["pipeline"] = {
+                key: snapshot[key] for key in progress if key in snapshot
+            }
+            job.save_meta()
 
     pipeline = ShelfProcessingPipeline(
         image_loader=ImageLoader(),
         detector=BookDetector(),
         ocr_service=OCRService(),
         matcher=BookMatcher(),
+        metadata_enricher=MetadataEnricher(),
     )
 
-    result = pipeline.process(file_key, bucket_name)
+    result = pipeline.process(
+        file_key,
+        bucket_name,
+        job_id=job_id,
+        progress_callback=save_progress if job is not None else None,
+    )
     logging.info(f"Pipeline status: {result.status}")
-
-    if result.matched_books:
-        return result.matched_books
-    if result.ocr_results:
-        return [item.get("text", "") for item in result.ocr_results]
-    return {
-        "status": result.status,
-        "detected_regions": result.detected_regions,
-        "ocr_results": result.ocr_results,
-        "matched_books": result.matched_books,
-        "errors": result.errors,
-    }
+    return result.to_dict()

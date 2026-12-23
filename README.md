@@ -39,12 +39,23 @@ docker compose up --build
 ```
 
 The container uses CPU-only PyTorch; it does not require NVIDIA drivers or
-include CUDA runtime packages.
+include CUDA runtime packages. The worker initializes YOLO and PaddleOCR when
+it starts; downloaded model files are kept in named Compose volumes and reused
+after container recreation. The first worker startup downloads these models.
+Removing the volumes (for example, with `podman compose down -v`) removes the
+cached files too. The Flask app does not load the ML models.
+
+Metadata lookups run with a small concurrency limit to reduce per-image
+latency. The default remains one CPU worker; adding workers can improve
+throughput for multiple uploads but increases memory use and may slow down
+individual CPU-bound jobs. To compare a smaller detector, set `YOLO_MODEL=11s`
+in `.env` and check its detections against representative shelf images before
+keeping that setting; `11m` remains the default.
 
 Open [http://localhost:5000](http://localhost:5000). Stop the services with
-`Ctrl+C`. The first image-processing job may take longer while the YOLO model
-is downloaded and initialized. The first container startup may also take
-longer while PaddleOCR downloads and initializes its model.
+`Ctrl+C`. The first worker startup may take longer while the YOLO and PaddleOCR
+models are downloaded and initialized. Later worker/container restarts reuse
+the named model-cache volumes.
 
 ## Spec-driven development
 
@@ -67,6 +78,7 @@ results.
 
 - `app/main.py` — Flask routes and upload flow
 - `app/tasks.py` — background job orchestration
+- `app/pipeline.py` — staged image processing, stage progress, and structured intermediate results
 - `app/image_processor.py` — image preprocessing
 - `app/object_detector.py` — object detection for books or shelf objects
 - `app/text_detector.py` — OCR and text extraction

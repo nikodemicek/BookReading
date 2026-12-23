@@ -11,6 +11,7 @@ test-results/
 *.diff
 *.jpg
 !/projects/DensePose/doc/images/*.jpg
+!/tests/fixtures/ocr_quality/*.jpg
 
 # compilation and distribution
 __pycache__

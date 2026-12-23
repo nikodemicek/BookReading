@@ -25,8 +25,11 @@ services:
     environment:
       REDIS_URL: redis://redis:6379/0
       GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/gcp-service-account.json
+      YOLO_MODEL_DIR: /models
     volumes:
       - ./secrets/gcp-service-account.json:/run/secrets/gcp-service-account.json:ro
+      - paddlex_model_cache:/root/.paddlex/official_models
+      - yolo_model_cache:/models
     depends_on:
       redis:
         condition: service_healthy
@@ -39,3 +42,7 @@ services:
       timeout: 3s
       retries: 10
       start_period: 5s
+
+volumes:
+  paddlex_model_cache:
+  yolo_model_cache:

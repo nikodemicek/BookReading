@@ -2,18 +2,17 @@
 
 ## 1. Summary
 
-Refactor the current linear image-processing flow into a structured pipeline with explicit processing stages, intermediate data structures, and safer failure handling. The goal is to make the workflow more maintainable, testable, and resilient while preserving the existing user-facing behavior.
+Refactor the image-processing flow into explicit, independently injectable stages, preserve structured intermediate results, and surface trustworthy stage progress to the polling endpoint. The goal is to make the workflow more maintainable, testable, and resilient while preserving the book-results experience.
 
 ## 2. Problem / opportunity
 
 The current implementation performs upload, object detection, OCR, and metadata lookup in a mostly sequential script-like flow. This is simple to understand at first, but it is difficult to debug when one stage fails, hard to extend as the system grows, and brittle when dealing with empty detections, OCR noise, or external API issues.
 
 Current state:
-- A single task function orchestrates the processing flow.
-- Intermediate outputs are implicit and not strongly typed.
-- Errors in a single stage often cause the whole job to fail.
-- Metadata lookup logic is coupled to OCR and prompt generation.
-- The code is difficult to test at stage boundaries.
+- A staged pipeline and component adapters exist, but the job task flattens or drops much of the structured result.
+- Title inference and external metadata enrichment are combined in one lookup function and one pipeline stage.
+- The polling endpoint reports only a generic processing state while the job runs.
+- The pipeline needs explicit per-stage outcomes and a tested way to retain partial results on failures.
 
 User impact:
 - Job failures are harder to diagnose.
@@ -46,8 +45,9 @@ Create a modular processing pipeline that executes shelf-image analysis in a cle
 4. The system shall continue processing valid ROIs even when one ROI fails OCR.
 5. The system shall return a meaningful empty-result response when no books are detected.
 6. The system shall degrade gracefully if metadata lookup fails.
-7. The system shall allow stage-level retries and isolated failure handling.
-8. The system shall allow future replacement of detection or OCR implementations without changing the top-level processing flow.
+7. The system shall preserve useful OCR and candidate data when matching or metadata enrichment fails.
+8. The system shall allow future replacement of detection, OCR, matching, or enrichment implementations without changing the top-level processing flow.
+9. The system shall expose the active stage and stage outcomes while the background job is running.
 
 ## 7. User flow
 
@@ -64,6 +64,7 @@ Create a modular processing pipeline that executes shelf-image analysis in a cle
 
 - `app/main.py`
 - `app/tasks.py`
+- `app/pipeline.py`
 - `app/image_processor.py`
 - `app/object_detector.py`
 - `app/text_detector.py`
@@ -81,18 +82,27 @@ Create a modular processing pipeline that executes shelf-image analysis in a cle
 ```
 {
   "job_id": "string",
-  "status": "queued|downloading|detecting|ocr|matching|completed|failed",
+  "status": "queued|downloading|detecting|ocr|matching|enriching|completed|failed",
+  "stage_history": [],
+  "stage_statuses": {},
+  "stage_timings": {},
   "detected_regions": [],
   "ocr_results": [],
+  "matched_candidates": [],
   "matched_books": [],
   "errors": []
 }
 ```
 
+`stage_statuses` maps each pipeline stage to `pending`, `running`,
+`completed`, `failed`, or `skipped`.
+
 ### Background job contract
 - Queue: existing Redis/RQ queue used by the app
-- Task arguments: `(file_key, bucket_name, job_id)`
-- Timeout: keep existing RQ job timeout but add stage-level resilience
+- Task arguments: `(file_key, bucket_name)`; use the current RQ job ID for correlation
+- Retain the structured result using the existing RQ result TTL
+- Store only status, stage timings, and errors in live RQ progress metadata; return intermediate OCR and candidate details with the final structured result
+- Timeout: keep existing RQ job timeout; isolate failures by stage, without promising per-stage retries
 
 ## 10. State and behavior
 
@@ -101,6 +111,8 @@ Create a modular processing pipeline that executes shelf-image analysis in a cle
 - Detecting state: object detector runs against the image
 - OCR state: text is extracted from each candidate region
 - Matching state: OCR strings are normalized and mapped to likely book titles
+- Enriching state: likely titles are enriched with external metadata
+- Skipped state: later stages are marked `skipped` when no detections or candidates make them applicable
 - Completed state: metadata results and ranked books are assembled
 - Failed state: processing aborts due to a terminal error, with collected error details preserved
 
@@ -119,16 +131,16 @@ Create a modular processing pipeline that executes shelf-image analysis in a cle
 
 - The app will continue to use Flask + Redis/RQ for background processing.
 - The current YOLO + PaddleOCR stack will remain the initial baseline.
-- The refactor must preserve current end-user behavior but make the implementation easier to evolve.
+- The refactor must preserve book-result behavior while moving the polling endpoint to a structured result contract; the bundled UI must consume that contract.
 - Future improvements may replace OCR or matching components without changing the outer API.
 
 ## 13. Acceptance criteria
 
-- [ ] Given an uploaded shelf image, when the job starts, then the application tracks stage-by-stage processing state.
-- [ ] Given a single ROI OCR failure, when the rest of the ROIs are valid, then the pipeline continues and returns the successful results.
-- [ ] Given no detected book regions, when the detection stage completes, then the app returns a meaningful empty-result payload instead of crashing.
-- [ ] Given external metadata lookup fails, when the pipeline reaches that stage, then OCR results are preserved and the error is recorded.
-- [ ] Given a new detection or OCR backend is introduced, when the pipeline is swapped, then the job orchestration still functions without a total app rewrite.
+- [x] Given an uploaded shelf image, when the job runs, then the application exposes active stage and per-stage outcomes.
+- [x] Given a single ROI OCR failure, when the rest of the ROIs are valid, then the pipeline continues and returns the successful results.
+- [x] Given no detected book regions, when the detection stage completes, then the app returns a meaningful empty-result payload instead of crashing.
+- [x] Given metadata enrichment fails, when the pipeline reaches that stage, then inferred candidates are preserved and the error is recorded.
+- [x] Given a new detector, OCR, matcher, or enricher implementation is injected, when the pipeline runs, then the orchestration remains unchanged.
 
 ## 14. Test plan
 
@@ -166,10 +178,11 @@ Create a modular processing pipeline that executes shelf-image analysis in a cle
 
 ## 17. Implementation checklist
 
-- [ ] Define the processing result data model
-- [ ] Create the pipeline orchestrator
-- [ ] Split detection, OCR, and matching into service classes
-- [ ] Add stage-level status tracking
-- [ ] Add graceful failure handling for empty results and partial OCR failures
-- [ ] Run integration tests on representative shelf images
-- [ ] Validate the refactor against the spec
+- [x] Define the processing result data model
+- [x] Create and test the pipeline orchestrator and injectable stage adapters
+- [x] Split title matching from metadata enrichment
+- [x] Add per-stage status tracking and correlated timing
+- [x] Persist progress and structured intermediate results through the RQ task and polling endpoint
+- [x] Add graceful failure handling for empty results and partial OCR or enrichment failures
+- [ ] Run integration tests on representative shelf images and verify the loading messages against a live worker
+- [ ] Decide whether stage-level retries or persisted intermediate artifacts are needed; these remain out of scope until there is an operational need

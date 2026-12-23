@@ -1,15 +1,33 @@
-import requests
-import re
-from bs4 import BeautifulSoup
-from openai import OpenAI
 import json
 import os
+import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import local
+from time import perf_counter
+
+import requests
+from bs4 import BeautifulSoup
+from loguru import logger
+from openai import OpenAI
 
 try:
-    from app.text_detector import normalize_ocr_text, light_clean_ocr_text
+    from app.text_utils import normalize_ocr_text, light_clean_ocr_text
 except ImportError:  # pragma: no cover - fallback for script execution
-    from text_detector import normalize_ocr_text, light_clean_ocr_text
+    from text_utils import normalize_ocr_text, light_clean_ocr_text
+
+
+HTTP_TIMEOUT = (3.05, 10)
+MAX_METADATA_WORKERS = 4
+_http_sessions = local()
+
+
+def _get_http_session():
+    session = getattr(_http_sessions, "session", None)
+    if session is None:
+        session = requests.Session()
+        _http_sessions.session = session
+    return session
 
 
 def jsonify_python_list(py_list):
@@ -70,12 +88,7 @@ def _find_title_match(search_results, candidate_title):
     return {}
 
 
-def get_books_info(list_of_books):
-    """
-    Returns a list of books with their information.
-    Uses a light OCR cleanup first, then an LLM-based title inference pass.
-    """
-
+def infer_book_candidates(list_of_books):
     clean_books = [light_clean_ocr_text(book) for book in list_of_books if book]
     clean_books = [book for book in clean_books if book]
 
@@ -83,43 +96,83 @@ def get_books_info(list_of_books):
         return []
 
     chatgpt_json_input = jsonify_python_list(clean_books)
+    inference_started_at = perf_counter()
     chatgpt_response = refine_search_term(chatgpt_json_input)
     chatgpt_books_list = listify_json_string(chatgpt_response)
+    logger.info(
+        "Book title inference completed: candidates={} duration_seconds={:.3f}",
+        len(chatgpt_books_list),
+        perf_counter() - inference_started_at,
+    )
 
-    predicted_books = []
-    for book in chatgpt_books_list:
-        if not isinstance(book, dict):
-            continue
+    return [book for book in chatgpt_books_list if isinstance(book, dict)]
 
-        candidate_title = book.get("title") or book.get("book_title") or "Book not found"
-        candidate_author = book.get("author") or book.get("authors") or ""
-        candidate_publisher = book.get("publisher") or ""
 
-        search_query = candidate_title
-        if candidate_author:
-            search_query = f"{candidate_title} {candidate_author}"
-        try:
-            search_results = search_book(search_query)
-            predicted_book = _find_title_match(search_results, candidate_title)
-        except (IndexError, TypeError):
-            predicted_book = {}
+def enrich_book_candidates(candidates):
+    if not candidates:
+        return []
 
-        if not predicted_book:
-            predicted_book = {
-                "title": candidate_title,
-                "authors": [candidate_author] if candidate_author else [],
-                "publisher": candidate_publisher,
-            }
+    enrichment_started_at = perf_counter()
+    with ThreadPoolExecutor(
+        max_workers=min(MAX_METADATA_WORKERS, len(candidates))
+    ) as executor:
+        predicted_books = list(executor.map(_enrich_book_candidate, candidates))
 
-        book_title = predicted_book.get("title", "Book not found")
-        book_authors = ", ".join(predicted_book.get("authors", []))
-        full_title = f"{book_title} {book_authors}"
+    logger.info(
+        "Book metadata enrichment completed: candidates={} duration_seconds={:.3f}",
+        len(candidates),
+        perf_counter() - enrichment_started_at,
+    )
+    return [book for book in predicted_books if book is not None]
 
-        if book_title != "Book not found":
-            predicted_book["goodreads_avg_rating"], predicted_book["goodreads_rating_count"] = get_goodreads_rating_info(full_title)
-            predicted_books.append(predicted_book)
 
-    return predicted_books
+def get_books_info(list_of_books):
+    """Infer likely book titles, then enrich them with external metadata."""
+    candidates = infer_book_candidates(list_of_books)
+    return enrich_book_candidates(candidates)
+
+
+def _enrich_book_candidate(book):
+    candidate_title = book.get("title") or book.get("book_title") or "Book not found"
+    candidate_author = book.get("author") or book.get("authors") or ""
+    candidate_publisher = book.get("publisher") or ""
+
+    search_query = candidate_title
+    if candidate_author:
+        search_query = f"{candidate_title} {candidate_author}"
+    try:
+        search_results = search_book(search_query)
+        predicted_book = _find_title_match(search_results, candidate_title)
+    except requests.RequestException as exc:
+        logger.warning(
+            "Google Books lookup failed for candidate '{}': {}",
+            candidate_title,
+            exc,
+        )
+        predicted_book = {}
+    except (IndexError, TypeError):
+        predicted_book = {}
+
+    if not predicted_book:
+        predicted_book = {
+            "title": candidate_title,
+            "authors": [candidate_author] if candidate_author else [],
+            "publisher": candidate_publisher,
+        }
+
+    book_title = predicted_book.get("title", "Book not found")
+    if book_title == "Book not found":
+        return None
+
+    book_authors = ", ".join(predicted_book.get("authors", []))
+    full_title = f"{book_title} {book_authors}"
+    try:
+        ratings = get_goodreads_rating_info(full_title)
+    except requests.RequestException as exc:
+        logger.warning("Goodreads lookup failed for '{}': {}", book_title, exc)
+        ratings = (0, 0)
+    predicted_book["goodreads_avg_rating"], predicted_book["goodreads_rating_count"] = ratings
+    return predicted_book
 
 
 def _load_local_env():
@@ -178,14 +231,18 @@ def search_book(search_string):
     """
     Returns a list of books matching the search string
     """
-    
-    # Construct the API URL
-    url = f"https://www.googleapis.com/books/v1/volumes?q={search_string}&langRestrict=en&key={GOOGLE_API_KEY}"
 
-    # Make the API request
-    response = requests.get(url)
+    url = "https://www.googleapis.com/books/v1/volumes"
+    response = _get_http_session().get(
+        url,
+        params={
+            "q": search_string,
+            "langRestrict": "en",
+            "key": GOOGLE_API_KEY,
+        },
+        timeout=HTTP_TIMEOUT,
+    )
 
-    # Check if the request was successful
     if response.status_code == 200:
         data = response.json()
         book_list = []
@@ -205,9 +262,9 @@ def search_book(search_string):
             book_metadata["ratings_count"] = volume_info.get('ratingsCount', 0)
             book_list.append(book_metadata)
         return book_list
-    else:
-        #print("Error:", response.status_code)
-        return None
+
+    logger.warning("Google Books returned HTTP {}", response.status_code)
+    return None
 
 
 
@@ -217,15 +274,19 @@ def get_goodreads_rating_info(book_title):
     """
 
     search_string = f'{book_title} \"Goodreads\"'
-    # Google search URL (this might be subject to change, ensure it's current)
-    GOOGLE_SEARCH_URL = "https://www.google.com/search?hl=en&q=" + search_string
+    google_search_url = "https://www.google.com/search"
 
     headers = {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
         'Accept-Language': 'en-US,en;q=1'
     }
 
-    response = requests.get(GOOGLE_SEARCH_URL, headers=headers)
+    response = _get_http_session().get(
+        google_search_url,
+        params={"hl": "en", "q": search_string},
+        headers=headers,
+        timeout=HTTP_TIMEOUT,
+    )
 
     if response.status_code == 200:
         soup = BeautifulSoup(response.text, 'html.parser')
@@ -255,7 +316,7 @@ def get_goodreads_rating_info(book_title):
         else:
             return (0, 0)
     else:
-        print("Error:", response.status_code)
+        logger.warning("Goodreads search returned HTTP {}", response.status_code)
         return (0, 0)
     
 

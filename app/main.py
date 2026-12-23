@@ -63,13 +63,22 @@ def index():
 @app.route('/results/<job_id>', methods=['GET'])
 def get_results(job_id):
     job = Job.fetch(job_id, connection=conn)
-    #logging.info(f'Job status: {job.get_status()}')
+    pipeline = job.meta.get("pipeline", {})
     if job.is_finished:
-        return jsonify(job.result), 200
+        if isinstance(job.result, dict):
+            return jsonify(job.result), 200
+        return jsonify({"job_id": job_id, "status": "completed", "matched_books": job.result}), 200
     elif job.is_failed:
-        return jsonify({"error": "Job failed"}), 500
+        return jsonify({"job_id": job_id, "status": "failed", "error": "Job failed"}), 500
     else:
-        return jsonify({"status": "Processing"}), 202
+        return jsonify({
+            "job_id": job_id,
+            "status": pipeline.get("status", "queued"),
+            "stage_history": pipeline.get("stage_history", []),
+            "stage_statuses": pipeline.get("stage_statuses", {}),
+            "stage_timings": pipeline.get("stage_timings", {}),
+            "errors": pipeline.get("errors", []),
+        }), 202
 
 
 if __name__ == '__main__':
